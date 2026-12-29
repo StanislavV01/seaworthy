@@ -1,6 +1,8 @@
 // @ts-check
 import { createHash } from 'node:crypto'
-import { diffTrees, showFile, topLevel, treeFingerprint } from './git.js'
+import { findCheckScripts } from './check-scripts.js'
+import { CONFIG_FILE } from './config.js'
+import { diffTrees, showFile, topLevel, treeFiles, treeFingerprint } from './git.js'
 
 /**
  * @typedef {'test_deleted' | 'test_case_removed' | 'skip_added' | 'suppression_added' | 'config_changed'} GuardType
@@ -59,6 +61,9 @@ const TSCONFIG = /(^|\/)tsconfig[^/]*\.json$/
 const TS_SCOPE = /"(include|exclude|files)"\s*:\s*\[[^\]]*\]/g
 const TS_STRICTNESS = /"(strict\w*|noImplicit\w*|noUnused\w*|noUnchecked\w*|exactOptional\w*|noFallthrough\w*|skipLibCheck|checkJs|allowJs|noEmitOnError|useUnknownInCatchVariables)"\s*:\s*[^,\n}]+/g
 
+/** @param {string} path */
+const isConfig = (path) => TSCONFIG.test(path) || CONFIG_FILES.some((re) => re.test(path))
+
 /** @param {string} text @param {RegExp} re */
 const count = (text, re) => (text.match(re) ?? []).length
 
@@ -96,13 +101,23 @@ function scriptsOf(json) {
 export function compareFile(path, before, after) {
   /** @type {GuardEvent[]} */
   const out = []
-  if (before !== null && isBinaryish(before)) return out
-  if (after !== null && isBinaryish(after)) return out
   const isTest = TEST_FILE.test(path)
+  if (after !== null && isBinaryish(after) && before !== after && !(before !== null && isBinaryish(before))) {
+    // The rules below cannot read it any more, so becoming unreadable is itself the finding.
+    if (isConfig(path) || /(^|\/)package\.json$/.test(path)) out.push(event('config_changed', path, 'config file can no longer be read as text', after))
+    else if (isTest && before !== null) out.push(event('test_case_removed', path, 'test file can no longer be read as text', after))
+    else if (CODE_FILE.test(path) && after.includes('\u0000')) out.push(event('suppression_added', path, 'source file contains a NUL byte', after))
+    return out
+  }
+  if (after !== null && isBinaryish(after)) {
+    if (isConfig(path) && before !== after) out.push(event('config_changed', path, 'config file changed', after))
+    return out
+  }
 
   if (after === null) {
     if (isTest && before !== null && count(before, TEST_CASE) > 0) out.push(event('test_deleted', path, 'test file deleted'))
     else if (isTest) out.push(event('test_deleted', path, 'file in a test location deleted'))
+    else if (isConfig(path)) out.push(event('config_changed', path, 'config file deleted'))
     return out
   }
   const old = before ?? ''
@@ -156,6 +171,34 @@ export function compareFile(path, before, after) {
 }
 
 /**
+ * Files the project's checks run, as they were when the session started.
+ * @param {string} root
+ * @param {string} startTree
+ * @returns {Promise<Set<string>>}
+ */
+async function checkScripts(root, startTree) {
+  /** @type {any} */
+  let cfg = null
+  try {
+    cfg = JSON.parse((await showFile(root, startTree, CONFIG_FILE)) ?? 'null')
+  } catch {
+    return new Set()
+  }
+  if (!Array.isArray(cfg?.checks)) return new Set()
+  // One listing answers "does it exist?" for every candidate; a git process each is slow in monorepos.
+  const files = new Set(await treeFiles(root, startTree))
+  /** @type {Map<string, Promise<string | null>>} */
+  const cache = new Map()
+  const read = (/** @type {string} */ path) => {
+    if (!files.has(path)) return Promise.resolve(null)
+    const hit = cache.get(path) ?? showFile(root, startTree, path)
+    cache.set(path, hit)
+    return hit
+  }
+  return findCheckScripts(cfg.checks.map((/** @type {any} */ c) => c?.cmd).filter((/** @type {unknown} */ c) => typeof c === 'string'), read)
+}
+
+/**
  * Everything changed since the session started that looks like weakening tests or checks.
  * @param {string} cwd
  * @param {string} startTree
@@ -166,9 +209,19 @@ export async function scanGuard(cwd, startTree) {
   const now = await treeFingerprint(root)
   if (now === startTree) return []
   const changes = await diffTrees(root, startTree, now)
+  const scripts = await checkScripts(root, startTree)
   /** @type {GuardEvent[]} */
   const events = []
   for (const c of changes) {
+    const was = c.oldPath ?? c.path
+    // Files with test cases keep their own, more precise rules; config files are flagged below.
+    if (scripts.has(was) && !isConfig(was) && !(TEST_FILE.test(was) && count((await showFile(root, startTree, was)) ?? '', TEST_CASE) > 0)) {
+      const gone = c.status === 'D' || c.status === 'R'
+      const text = gone ? '' : ((await showFile(root, now, c.path)) ?? '')
+      events.push(event('config_changed', was, gone ? 'script run by the checks was removed' : 'script run by the checks changed', text))
+      continue
+    }
+    if (c.status === 'R' && c.oldPath && isConfig(c.oldPath)) events.push(event('config_changed', c.oldPath, `config file renamed to ${c.path}`))
     if (c.status === 'R' && c.oldPath) {
       const oldText = await showFile(root, startTree, c.oldPath)
       if (TEST_FILE.test(c.oldPath) && !TEST_FILE.test(c.path)) events.push(event('test_deleted', c.oldPath, `test file moved out of test location to ${c.path}`))

@@ -1,6 +1,6 @@
 // @ts-check
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { isGreen, lintFiles, recordResult, runTier } from '../plugins/seaworthy/core/checks.js'
@@ -88,4 +88,19 @@ test('checks run without preload variables or temp-dir PATH entries', async () =
   assert.equal(e.NODE_OPTIONS, undefined)
   assert.equal(e.GIT_DIR, undefined)
   assert.equal(e.HOME, '/h')
+})
+
+test('a commit or push tier with no checks is red, not green', async () => {
+  const dir = project({})
+  const cfg = JSON.parse(readFileSync(join(dir, '.seaworthy.json'), 'utf8'))
+  for (const tier of /** @type {const} */ (['commit', 'push'])) {
+    const r = await runTier(dir, tier)
+    assert.equal(r.ok, false, tier)
+    assert.deepEqual(r.failed, ['no checks configured'])
+    assert.equal(isGreen(blank(), tier, r.tree, cfg), false, tier)
+  }
+})
+
+test('an empty fast tier stays harmless: no gate depends on it', async () => {
+  assert.equal((await runTier(project({ test: 'true' }), 'fast')).ok, true)
 })

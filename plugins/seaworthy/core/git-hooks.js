@@ -12,15 +12,17 @@ const MARK = '# seaworthy git hook'
 
 /** @param {string} name */
 export function hookScript(name) {
+  // Git sends these the refs on stdin. Keep a copy, or an earlier hook could leave none to check.
+  const stdin = name === 'reference-transaction' || name === 'pre-push'
   return `#!/bin/sh
 ${MARK} (installed by \`seaworthy init\`; the previous hook, if any, runs first)
-${name === 'reference-transaction' ? '[ "$1" = prepared ] || exit 0\n' : ''}prev="$(dirname "$0")/${name}.seaworthy-prev"
-if [ -x "$prev" ]; then "$prev" "$@" || exit $?; fi
-common="$(git rev-parse --git-common-dir 2>/dev/null)" || exit 0
+${stdin ? 'in="$(cat)"\nfeed() { [ -z "$in" ] || printf \'%s\\n\' "$in"; }\n' : ''}prev="$(dirname "$0")/${name}.seaworthy-prev"
+if [ -x "$prev" ]; then ${stdin ? 'feed | ' : ''}"$prev" "$@" || exit $?; fi
+${name === 'reference-transaction' ? '[ "$1" = prepared ] || exit 0\n' : ''}common="$(git rev-parse --git-common-dir 2>/dev/null)" || exit 0
 cli="$common/seaworthy-core/cli.js"
 [ -f "$cli" ] || exit 0
 command -v node >/dev/null 2>&1 || { echo "seaworthy: node not found; git hook skipped" >&2; exit 0; }
-exec node "$cli" githook ${name} "$@"
+${stdin ? 'feed | ' : 'exec '}node "$cli" githook ${name} "$@"
 `
 }
 
@@ -82,4 +84,21 @@ export async function gitHooksInstalled(cwd) {
     if (!existsSync(p) || !(await readFile(p, 'utf8')).includes(MARK)) return false
   }
   return true
+}
+
+/**
+ * Brings hooks installed by an earlier version up to date: each repository runs its own copy of
+ * the core, which a plugin update does not touch. Never installs hooks where there were none.
+ * @param {string} cwd
+ * @returns {Promise<boolean>} whether the hooks are in place afterwards
+ */
+export async function refreshGitHooks(cwd) {
+  const hooksDir = await gitPath(cwd, ['rev-parse', '--git-path', 'hooks'])
+  for (const name of HOOK_NAMES) {
+    const p = join(hooksDir, name)
+    if (!existsSync(p) || !(await readFile(p, 'utf8')).includes(MARK)) continue
+    await installGitHooks(cwd)
+    return true
+  }
+  return false
 }

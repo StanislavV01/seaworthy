@@ -19,6 +19,9 @@ import { isAbsolute, join, resolve } from 'node:path'
 export function exec(cmd, args, opts) {
   return new Promise((resolvePromise) => {
     const child = spawn(cmd, args, { cwd: opts.cwd, env: { ...process.env, ...opts.env }, stdio: ['pipe', 'pipe', 'pipe'] })
+    // Decode across chunk boundaries, or a multi-byte character can be split in two.
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
     let stdout = ''
     let stderr = ''
     /** @type {NodeJS.Timeout | undefined} */
@@ -40,12 +43,19 @@ export function exec(cmd, args, opts) {
 }
 
 /**
+ * Replace refs and the grafts file rewrite what git reports without changing any real object, so
+ * they could dress a new commit up as an old one. A path below /dev/null can never exist.
+ */
+const REAL_HISTORY = { GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null/none' }
+
+/**
  * @param {string} cwd
  * @param {string[]} args
  * @param {Record<string, string | undefined>} [env]
+ * @param {string} [input]
  */
-export function git(cwd, args, env) {
-  return exec('git', args, { cwd, env: { GIT_TERMINAL_PROMPT: '0', ...env } })
+export function git(cwd, args, env, input) {
+  return exec('git', args, { cwd, input, env: { GIT_TERMINAL_PROMPT: '0', ...REAL_HISTORY, ...env } })
 }
 
 /**
@@ -137,13 +147,17 @@ export async function treeFingerprint(cwd) {
  * @returns {Promise<{ status: string, path: string, oldPath?: string }[]>}
  */
 export async function diffTrees(cwd, fromTree, toTree) {
-  const out = await gitOut(cwd, ['diff-tree', '-r', '-M', '--name-status', fromTree, toTree])
-  if (!out) return []
-  return out.split('\n').map((line) => {
-    const parts = line.split('\t')
-    const status = parts[0][0]
-    return status === 'R' ? { status, oldPath: parts[1], path: parts[2] } : { status, path: parts[1] }
-  })
+  // -z: without it git quotes and escapes names outside ASCII, and no pattern matches them.
+  const parts = (await gitOut(cwd, ['diff-tree', '-r', '-M', '-z', '--name-status', fromTree, toTree])).split('\0')
+  /** @type {{ status: string, path: string, oldPath?: string }[]} */
+  const out = []
+  for (let i = 0; i + 1 < parts.length; ) {
+    const status = parts[i][0]
+    if (status === 'R') out.push({ status, oldPath: parts[i + 1], path: parts[i + 2] })
+    else out.push({ status, path: parts[i + 1] })
+    i += status === 'R' ? 3 : 2
+  }
+  return out
 }
 
 /**
@@ -155,6 +169,36 @@ export async function diffTrees(cwd, fromTree, toTree) {
 export async function showFile(cwd, tree, path) {
   const r = await git(cwd, ['show', `${tree}:${path}`])
   return r.code === 0 ? r.stdout : null
+}
+
+/** Every file path in a tree. @param {string} cwd @param {string} tree @returns {Promise<string[]>} */
+export async function treeFiles(cwd, tree) {
+  return (await gitOut(cwd, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', tree])).split('\0').filter(Boolean)
+}
+
+/**
+ * Commits that refs point at. Symbolic refs are left out: they can point at a ref no hook checks.
+ * @param {string} cwd
+ * @param {string[]} patterns
+ * @returns {Promise<string[]>}
+ */
+export async function refTips(cwd, patterns) {
+  const r = await git(cwd, ['for-each-ref', '--format=%(objectname) %(symref)', ...patterns])
+  if (r.code !== 0) return []
+  return [...new Set(r.stdout.split('\n').map((l) => l.split(' ')).filter(([sha, symref]) => sha && !symref).map(([sha]) => sha))]
+}
+
+/**
+ * Is this commit already part of a local branch, a tag, or one of `tips`?
+ * @param {string} cwd
+ * @param {string} sha
+ * @param {string[]} tips
+ */
+export async function isKnownCommit(cwd, sha, tips) {
+  const known = [...(await refTips(cwd, ['refs/heads', 'refs/tags'])), ...tips]
+  const input = [sha, ...known.map((t) => `^${t}`)].join('\n') + '\n'
+  const r = await git(cwd, ['rev-list', '--stdin', '--ignore-missing', '-n', '1'], {}, input)
+  return r.code === 0 && r.stdout.trim() === ''
 }
 
 /** @param {string} cwd @param {number} n */

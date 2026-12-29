@@ -15,7 +15,8 @@ export async function run(args, io) {
       else io.stderr.write('no seaworthy session in this worktree\n')
       return flags.json ? 0 : 1
     }
-    writeJson(io.stdout, s)
+    const { remote_tips: _, ...shown } = s // one line per remote branch: noise for any reader
+    writeJson(io.stdout, shown)
     return 0
   } catch (err) {
     if (err instanceof TamperError) {

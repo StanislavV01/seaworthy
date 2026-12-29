@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { loadConfig } from '../config.js'
 import { allowedTrailerKeys, checkMessage } from '../commit-rules.js'
 import { commitGate, pushGate } from '../gates.js'
-import { git, topLevel } from '../git.js'
+import { git, isKnownCommit, topLevel } from '../git.js'
 import { loadState, TamperError } from '../state.js'
 
 const ZERO = /^0+$/
@@ -102,10 +102,11 @@ export async function run(args, io) {
         newSha = target.stdout.trim()
       }
       if (!newSha || ZERO.test(newSha)) continue // deletions
-      // A commit that is already on a branch, tag or remote-tracking ref is not new code
-      // (`git switch -c`, `git branch x`, moving back). The stash is not counted: it holds red trees.
-      const fresh = await git(root, ['rev-list', '-n', '1', newSha, '--not', '--branches', '--tags', '--remotes'])
-      if (fresh.code === 0 && fresh.stdout.trim() === '') continue
+      // A commit already on a branch or tag, on the remote or checked out when the session started, is not new
+      // code (`git switch -c`, `git branch x`, moving back). Remote-tracking refs written since then
+      // do not count, because any program can write one; nor does the stash, which holds red trees.
+      const tips = [...(state.remote_tips ?? []), ...(state.base_sha ? [state.base_sha] : [])]
+      if (await isKnownCommit(root, newSha, tips)) continue
       gate ??= await commitGate({ root, state, cfg })
       if (!gate.ok) reasons.push(`${ref} → ${newSha.slice(0, 8)}: ${gate.reasons.join('; ')}`)
     }

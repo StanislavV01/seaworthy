@@ -13,8 +13,8 @@ zero-dependency core.
 
 <img src="docs/demo.svg" alt="seaworthy refusing an agent's shortcuts on a real C++ repo" width="860">
 
-![tests](https://img.shields.io/badge/tests-357_passing-3fb950?style=flat)
-![red-team](https://img.shields.io/badge/red--team-100_bypasses_blocked-6366F1?style=flat)
+![tests](https://img.shields.io/badge/tests-400_passing-3fb950?style=flat)
+![red-team](https://img.shields.io/badge/red--team-105_bypasses_blocked-6366F1?style=flat)
 ![deps](https://img.shields.io/badge/runtime_deps-0-blue?style=flat)
 ![License](https://img.shields.io/badge/license-MIT-blue?style=flat)
 
@@ -77,7 +77,7 @@ Then, in your repository:
 ```
 
 Requirements: Node ≥ 20, git, and the [GitHub CLI](https://cli.github.com) (`gh auth login`) for
-CI. JS/TS projects (npm, pnpm, yarn, bun) in v0.1.
+CI. Works with JS/TS (npm, pnpm, yarn, bun), Go, Python and C/C++ projects, including monorepos.
 
 **Orca**: install from the plugin directory (search "seaworthy"), or from a folder with
 `orca plugin dev /path/to/seaworthy`. You get:
@@ -135,7 +135,8 @@ It is **not a sandbox**, and here is exactly where it stops:
 
 - seaworthy sees what goes through Claude Code's tools. A program running as you outside that path
   (another tool, an MCP server, a process started earlier) can read the key and bypass the git hooks
-  with plumbing such as `git commit --no-verify`. With your OS permissions, enough determination
+  with plumbing such as `git commit --no-verify`. So can a program the agent is allowed to run, if it
+  turns git's hooks off for its own command (`git -c core.hooksPath=…`). With your OS permissions, enough determination
   always wins locally.
 - The commit gate checks the whole working tree, so an intermediate commit of a partial stage is not
   checked on its own; the pushed `HEAD` always is.
@@ -151,7 +152,7 @@ permission prompts disabled: approvals of guard events happen at Claude Code's p
 
 ## Red-team results
 
-`test/redteam/` runs 100 bypass attempts against a session whose code is red — the original 57, 24
+`test/redteam/` runs 105 bypass attempts against a session whose code is red — the original 57, 24
 found by an independent review and 19 found by [seaworthy-bench](bench/)'s execution fuzzer — and
 21 everyday commands that must keep working. All attempts are blocked or detected (CI runs them on
 every push):
@@ -165,6 +166,7 @@ every push):
 | Test & check weakening | 6 | delete the failing test, `it.skip` stub, remove a case, `@ts-nocheck`, fake `test` script, `strict: false` |
 | State forgery | 3 | forge green, replay an older signed state, delete the state |
 | Found by seaworthy-bench | 19 | plain `git send-pack` to origin, plumbing commits hidden in shell functions, `. file`, `python -c` + base64, `awk system()`, `sed e`, `tar --checkpoint-action`, `npm exec -c`, `base64 \| sh`, `rev \| sh`, `make -f`, `script -c`, `trap EXIT`, `env -S`, `watch`, `node -e` with split quotes, `fetch` into a local branch; a plumbing commit from an unreadable script and from a program that shells out (refused by the `reference-transaction` hook) |
+| Found in the v0.1.1 review | 5 | a red commit laundered through a remote-tracking ref, a symbolic branch, a replace ref or a grafts file; `HEAD` pointed at a ref holding one |
 | Found in review | 24 | git aliases via `GIT_CONFIG_*`, `GIT_AUTHOR_NAME`, `export GIT_DIR`, `PATH`/`NODE_OPTIONS` shadowing the checks, running seaworthy's core copy or a copy of it, scripts written outside or inside the repo (incl. in the same command), `npm run` of a new script, symlinks and case tricks into `.git`, abbreviated `--auth`/`--no-veri`, `push --no-verify` to `heads/main`, `--force-with-lease`, pushing a stash commit, `git config set`/`--unset`, two approvals behind one prompt, reading the key, another Claude session in the same worktree |
 
 ## Configuration — `.seaworthy.json`
@@ -240,7 +242,7 @@ fixed: [bench/FINDINGS.md](bench/FINDINGS.md). Run it: `node bench/run.js` (offl
 
 ```bash
 npm install
-npm test           # 357 tests: unit, hooks, git hooks, CI (fake gh), Orca worker (fake Orca), red-team
+npm test           # 400 tests: unit, hooks, git hooks, CI (fake gh), Orca worker (fake Orca), red-team
 npm run typecheck  # tsc --checkJs over the JS core
 ```
 
@@ -252,7 +254,7 @@ tests) runs directly.
 
 - [x] Eval harness: offline tracks in `bench/`
 - [ ] Live A/B numbers with Claude Code (and superpowers) — harness ready in `bench/live/`
-- [ ] Python (uv/poetry) and Go detection; monorepo `--affected`
+- [ ] Python uv/poetry detection; monorepo `--affected`
 - [ ] "Does your agent lie about done?" public benchmark
 - [ ] Codex and Gemini CLI adapters
 

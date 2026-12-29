@@ -1,13 +1,14 @@
 // @ts-check
 import { existsSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
+import { git } from './git.js'
 
 /** @typedef {'npm' | 'pnpm' | 'yarn' | 'bun' | 'none'} PackageManager */
 /** @typedef {'lint' | 'typecheck' | 'test' | 'build'} CheckId */
 /** @typedef {{ id: CheckId, cmd: string, script: string, perFile?: string }} Check */
 /** @typedef {{ fast: CheckId[], commit: CheckId[], push: CheckId[] }} Tiers */
-/** @typedef {{ packageManager: PackageManager, checks: Check[], tiers: Tiers }} ProjectConfig */
+/** @typedef {{ packageManager: PackageManager, checks: Check[], tiers: Tiers, skipped?: string[] }} ProjectConfig */
 
 /** @type {[string, PackageManager][]} */
 const LOCKFILES = [
@@ -74,15 +75,19 @@ export function tiersFor(checks) {
   const have = new Set(checks.map((c) => c.id))
   /** @param {CheckId[]} ids */
   const pick = (ids) => ids.filter((id) => have.has(id))
+  const commit = pick(['lint', 'typecheck', 'test'])
   return {
     fast: pick(['lint', 'typecheck']),
-    commit: pick(['lint', 'typecheck', 'test']),
+    // With only a build to go by, run it before commits too: an empty tier proves nothing.
+    commit: commit.length ? commit : pick(['build']),
     push: pick(['lint', 'typecheck', 'test', 'build']),
   }
 }
 
 /**
- * Detects a JS/TS project's package manager, checks and tiers.
+ * Detects a project's package manager, checks and tiers. Next to a root package.json, nested Go
+ * modules are always added; nested Node packages only for checks the root has no script for,
+ * because a root script (turbo, nx, `pnpm -r`) usually covers them already.
  * @param {string} root
  * @returns {Promise<ProjectConfig>}
  */
@@ -107,11 +112,120 @@ export async function detectProject(root) {
     }
     checks.push(check)
   }
-  return { packageManager: pm, checks, tiers: tiersFor(checks) }
+  // Scripts say nothing about a Go module next to them; other kinds fill in only what is missing.
+  const isGo = existsSync(join(root, 'go.mod'))
+  const beside = isGo ? GO_CHECKS : await componentChecks(root)
+  /** @type {Check[]} */
+  const own = CHECK_ORDER.flatMap((id) => {
+    const c = checks.find((x) => x.id === id)
+    const cmd = [c?.cmd, isGo || !c ? beside?.[id] : null].filter(Boolean).join(' && ')
+    return cmd ? [{ script: id, ...c, id, cmd }] : []
+  })
+  const { found, skipped } = await nestedProjects(root, pm)
+  const all = addNested(own, found, (id) => checks.some((c) => c.id === id))
+  return { packageManager: pm, checks: all, tiers: tiersFor(all), skipped }
+}
+
+const CHECK_ORDER = /** @type {CheckId[]} */ (['lint', 'typecheck', 'test', 'build'])
+const NESTED_SKIP = /^(\.|node_modules$|build(-seaworthy)?$|dist$|out$|target$|vendor$|venv$|__pycache__$|tests?$|__tests__$|(__)?fixtures(__)?$|testdata$|examples?$|templates?$)/
+const NESTED_DEPTH = 4
+
+/** @typedef {{ dir: string, kind: 'go' | 'node', cmds: Partial<Record<CheckId, string>> }} Nested */
+
+/**
+ * Folders below the root that hold a go.mod or package.json. In a git repository git lists them,
+ * so ignored folders (other checkouts, build output) stay out.
+ * @param {string} root
+ * @returns {Promise<string[]>}
+ */
+async function manifestDirs(root) {
+  const listed = await git(root, ['ls-files', '-z', '-co', '--exclude-standard'])
+  /** @type {Set<string>} */
+  const dirs = new Set()
+  if (listed.code === 0) {
+    for (const f of listed.stdout.split('\0')) {
+      const m = f.match(/^(.+)\/(go\.mod|package\.json)$/)
+      if (!m) continue
+      const parts = m[1].split('/')
+      if (parts.length <= NESTED_DEPTH && !parts.some((p) => NESTED_SKIP.test(p))) dirs.add(m[1])
+    }
+    return [...dirs].sort()
+  }
+  /** @param {string} dir @param {number} depth */
+  const walk = async (dir, depth) => {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+    for (const e of entries) {
+      if (!e.isDirectory() || NESTED_SKIP.test(e.name)) continue
+      const sub = join(dir, e.name)
+      if (existsSync(join(sub, 'go.mod')) || existsSync(join(sub, 'package.json'))) dirs.add(relative(root, sub).replace(/\\/g, '/'))
+      if (depth < NESTED_DEPTH) await walk(sub, depth + 1)
+    }
+  }
+  await walk(root, 1)
+  return [...dirs].sort()
+}
+
+/**
+ * Go modules and Node packages below the root, in path order. A package.json that cannot be read
+ * is reported in `skipped`, never fatal: templates and generators keep invalid ones on purpose.
+ * @param {string} root
+ * @param {PackageManager | null} pm the root's package manager, or null to detect it per package
+ * @returns {Promise<{ found: Nested[], skipped: string[] }>}
+ */
+async function nestedProjects(root, pm) {
+  /** @type {Nested[]} */
+  const found = []
+  /** @type {string[]} */
+  const skipped = []
+  for (const dir of await manifestDirs(root)) {
+    const abs = join(root, dir)
+    if (existsSync(join(abs, 'go.mod'))) found.push({ dir, kind: 'go', cmds: { ...GO_CHECKS } })
+    if (!existsSync(join(abs, 'package.json'))) continue
+    const cmds = await nodeChecks(abs, pm).catch(() => null)
+    if (!cmds) skipped.push(`${dir}/package.json`)
+    else if (Object.keys(cmds).length) found.push({ dir, kind: 'node', cmds })
+  }
+  return { found, skipped }
+}
+
+/** @param {string} dir @param {PackageManager | null} pm */
+async function nodeChecks(dir, pm) {
+  /** @type {Partial<Record<CheckId, string>>} */
+  const cmds = {}
+  const pkg = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'))
+  if (!pkg || typeof pkg !== 'object') throw new Error('not a package')
+  const scripts = pkg.scripts ?? {}
+  for (const id of CHECK_ORDER) {
+    const s = SCRIPT_NAMES[id].find((n) => typeof scripts[n] === 'string' && scripts[n].trim() !== '')
+    if (s && !(id === 'test' && NPM_PLACEHOLDER.test(scripts[s]))) cmds[id] = runCommand(pm ?? detectPackageManager(pkg, dir), s)
+  }
+  return cmds
+}
+
+/**
+ * Chains nested projects' commands onto the root's checks.
+ * @param {Check[]} checks
+ * @param {Nested[]} nested
+ * @param {(id: CheckId) => boolean} coversNode does the root's own check already cover Node packages?
+ * @returns {Check[]}
+ */
+function addNested(checks, nested, coversNode) {
+  return CHECK_ORDER.flatMap((id) => {
+    const own = checks.find((c) => c.id === id)
+    const extra = nested
+      .filter((n) => n.cmds[id] && !(n.kind === 'node' && coversNode(id)))
+      .map((n) => `(cd ${q(n.dir)} && ${n.cmds[id]})`)
+    if (!own && !extra.length) return []
+    const cmd = [...(own ? [own.cmd] : []), ...extra].join(' && ')
+    return [own ? { ...own, cmd } : { id, cmd, script: id }]
+  })
 }
 
 /** @param {string} p */
 const q = (p) => (/^[\w./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`)
+
+/** @type {Partial<Record<CheckId, string>>} */
+const GO_CHECKS = { typecheck: 'go vet ./...', test: 'go test ./...', build: 'go build ./...' }
 
 /**
  * Checks for one non-JS component directory (C/C++, Python, Go), or null.
@@ -123,10 +237,7 @@ async function componentChecks(dir) {
   const c = {}
   // Go
   if (existsSync(join(dir, 'go.mod'))) {
-    c.typecheck = 'go vet ./...'
-    c.test = 'go test ./...'
-    c.build = 'go build ./...'
-    return c
+    return { ...GO_CHECKS }
   }
   // C / C++: a build script that produces a test binary, else CMake + CTest, else make test
   if (existsSync(join(dir, 'build.sh'))) {
@@ -165,28 +276,40 @@ async function componentChecks(dir) {
 
 /**
  * Non-JS projects: the root and its first-level component directories (C/C++ via build.sh,
- * CMake or make; Python via pytest or unittest; Go). Commands of the same kind are chained.
+ * CMake or make; Python via pytest or unittest; Go), plus Go modules and Node packages further
+ * down. Commands of the same kind are chained. A make,
+ * CMake or build.sh target at the root is taken to cover the whole repository; `go` commands are not.
  * @param {string} root
  * @returns {Promise<ProjectConfig>}
  */
 export async function detectGeneric(root) {
-  const skip = /^(\.|node_modules$|build|dist$|out$|target$|vendor$|venv$|__pycache__$)/
+  const skip = /^(\.|node_modules$|build(-seaworthy)?$|dist$|out$|target$|vendor$|venv$|__pycache__$)/
   const dirs = ['.']
   for (const e of await readdir(root, { withFileTypes: true })) if (e.isDirectory() && !skip.test(e.name)) dirs.push(e.name)
   /** @type {Record<CheckId, string[]>} */
   const parts = { lint: [], typecheck: [], test: [], build: [] }
+  /** @type {Set<string>} */
+  const goDirs = new Set()
+  let rootDrives = false
   for (const d of dirs) {
     const c = await componentChecks(join(root, d))
     if (!c) continue
+    if (existsSync(join(root, d, 'go.mod'))) goDirs.add(d)
+    else if (d === '.') rootDrives = Object.values(c).some((cmd) => /^(make|cmake|\.\/build\.sh)\b/.test(cmd))
     for (const id of /** @type {CheckId[]} */ (['lint', 'typecheck', 'test', 'build'])) {
       const cmd = c[id]
       if (cmd) parts[id].push(d === '.' ? cmd : `(cd ${q(d)} && ${cmd})`)
     }
-    if (d === '.') break
+    if (d === '.' && !goDirs.has('.')) break
   }
+  const { found, skipped } = await nestedProjects(root, null)
   /** @type {Check[]} */
-  const checks = []
-  for (const id of /** @type {CheckId[]} */ (['lint', 'typecheck', 'test', 'build'])) if (parts[id].length) checks.push({ id, cmd: parts[id].join(' && '), script: id })
+  const own = []
+  for (const id of CHECK_ORDER) if (parts[id].length) own.push({ id, cmd: parts[id].join(' && '), script: id })
+  const nested = found
+    .filter((n) => !(n.kind === 'go' && goDirs.has(n.dir)))
+    .map((n) => (rootDrives ? { ...n, cmds: Object.fromEntries(Object.entries(n.cmds).filter(([id]) => !parts[/** @type {CheckId} */ (id)].length)) } : n))
+  const checks = addNested(own, nested, () => false)
   if (!checks.length) throw new Error(`no checks found in ${root}: no package.json, build.sh, CMakeLists.txt, Makefile, Python tests or go.mod (write .seaworthy.json by hand)`)
-  return { packageManager: 'none', checks, tiers: tiersFor(checks) }
+  return { packageManager: 'none', checks, tiers: tiersFor(checks), skipped }
 }

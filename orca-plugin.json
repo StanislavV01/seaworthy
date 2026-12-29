@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "seaworthy",
   "name": "seaworthy",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Catches agents that say \"done\" on red code: runs each worktree's own checks when an agent finishes, and ranks worktrees by readiness in a Ship Score panel.",
   "author": { "name": "Stanislav", "url": "https://github.com/StanislavV01" },
   "repository": "https://github.com/StanislavV01/seaworthy",

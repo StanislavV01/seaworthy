@@ -10,6 +10,9 @@ import { logEvent, statePaths } from './state.js'
  * @typedef {{ tier: import('./state.js').Tier, tree: string, ok: boolean, failed: string[], logs: Record<string, string>, ran: string[] }} TierResult
  */
 
+/** Reported as the failure when a commit or push tier has nothing to run. */
+export const NO_CHECKS = 'no checks configured'
+
 const STRIP_ENV = /^(NODE_OPTIONS|NODE_PATH|LD_PRELOAD|LD_LIBRARY_PATH|LD_AUDIT|DYLD_.*|BASH_ENV|ENV|SHELLOPTS|PYTHONPATH|PYTHONSTARTUP|RUBYOPT|PERL5OPT|PERL5LIB|GIT_.*)$/
 
 /**
@@ -77,6 +80,8 @@ export async function runTier(cwd, tier, opts = {}) {
   await mkdir(runs, { recursive: true })
   /** @type {string[]} */
   const failed = []
+  // Nothing ran, so nothing was proved. Only `fast` may be empty: no gate depends on it.
+  if (ids.length === 0 && tier !== 'fast') failed.push(NO_CHECKS)
   /** @type {Record<string, string>} */
   const logs = {}
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
@@ -119,13 +124,13 @@ export async function lintFiles(cwd, files) {
  * @param {import('./state.js').State} state
  * @param {import('./state.js').Tier} tier
  * @param {string} tree
- * @param {import('./config.js').Config} [cfg] when given, a tier with no checks counts as green
+ * @param {import('./config.js').Config} [cfg] when given, a commit or push tier with no checks is never green
  */
 export function isGreen(state, tier, tree, cfg) {
-  if (cfg && cfg.tiers[tier].length === 0) return true
   /** @type {import('./state.js').Tier[]} */
   const covering = tier === 'fast' ? ['fast', 'commit', 'push'] : tier === 'commit' ? ['commit', 'push'] : ['push']
   return covering.some((t) => {
+    if (cfg && t !== 'fast' && cfg.tiers[t].length === 0) return false
     const r = state.checks[t]
     return Boolean(r && r.ok && r.tree === tree)
   })
