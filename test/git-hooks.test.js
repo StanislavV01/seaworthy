@@ -1,7 +1,7 @@
 // @ts-check
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { installGitHooks, gitHooksInstalled } from '../plugins/seaworthy/core/git-hooks.js'
@@ -84,3 +84,48 @@ test('init --yes installs the hooks and the core copy', async () => {
   assert.match(r.out, /Git hooks: pre-commit, commit-msg, pre-push/)
   assert.ok(existsSync(join(t.dir, '.git', 'seaworthy-core', 'cli.js')))
 })
+
+test('init --yes with an existing config keeps it and installs the missing hooks', async () => {
+  const t = setup()
+  const before = readFileSync(join(t.dir, '.seaworthy.json'), 'utf8')
+  const r = await t.cli(['init', '--yes'])
+  assert.equal(r.code, 0, r.err)
+  assert.match(r.out, /kept/i)
+  assert.equal(readFileSync(join(t.dir, '.seaworthy.json'), 'utf8'), before)
+  assert.ok(existsSync(join(t.dir, '.git', 'hooks', 'reference-transaction')))
+})
+
+test('a new session refreshes hooks installed by an older version', async () => {
+  const t = setup()
+  await installGitHooks(t.dir)
+  const cli = join(t.dir, '.git', 'seaworthy-core', 'cli.js')
+  writeFileSync(cli, '// old version\n')
+  rmSync(join(t.dir, '.git', 'hooks', 'reference-transaction'))
+  await t.start()
+  assert.doesNotMatch(readFileSync(cli, 'utf8'), /old version/)
+  assert.ok(existsSync(join(t.dir, '.git', 'hooks', 'reference-transaction')))
+})
+
+test('a session without git hooks says so and does not install them unasked', async () => {
+  const t = setup()
+  const r = await t.start()
+  assert.match(r.out, /git hooks are not installed/)
+  assert.equal(existsSync(join(t.dir, '.git', 'hooks', 'pre-commit')), false)
+})
+
+for (const name of ['reference-transaction', 'pre-push']) {
+  test(`${name}: an earlier hook that reads stdin gets its input, and seaworthy still checks`, async () => {
+    const t = setup()
+    writeFileSync(join(t.dir, '.git', 'hooks', name), '#!/bin/sh\ncat >> prev.log\n', { mode: 0o755 })
+    await installGitHooks(t.dir)
+    await t.start()
+    const sha = sh(t.dir, ['git', 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'x']).trim()
+    const zeros = '0'.repeat(40)
+    const line = name === 'pre-push' ? `(delete) ${zeros} refs/heads/old ${sha}` : `${zeros} ${sha} refs/heads/new`
+    const args = name === 'pre-push' ? ['origin', 'url'] : ['prepared']
+    const r = spawnSync(join(t.dir, '.git', 'hooks', name), args, { cwd: t.dir, env: { ...process.env, ...t.env }, input: line + '\n', encoding: 'utf8' })
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, name === 'pre-push' ? /deleting refs\/heads\/old/ : /refused this ref update/)
+    assert.equal(readFileSync(join(t.dir, 'prev.log'), 'utf8'), line + '\n')
+  })
+}

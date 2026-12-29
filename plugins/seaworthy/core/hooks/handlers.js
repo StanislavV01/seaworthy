@@ -108,7 +108,8 @@ async function runProblems(ctx, a, opts, depth = 0) {
   if (!a.packageScripts.length || depth > 3) return out
   const state = /** @type {import('../state.js').State} */ (ctx.state)
   const cwd = ctx.input.cwd || ctx.root
-  const pkgRel = relative(ctx.root, join(cwd, 'package.json')).replace(/\\/g, '/')
+  // ctx.root is a real path; cwd may reach it through a symlink (on macOS, /var → /private/var).
+  const pkgRel = relative(ctx.root, join(realpathSync(cwd), 'package.json')).replace(/\\/g, '/')
   const before = scriptsOf((await git(ctx.root, ['show', `${state.start_tree}:${pkgRel}`])).stdout || null)
   const nowText = existsSync(join(cwd, 'package.json')) ? readFileSync(join(cwd, 'package.json'), 'utf8') : null
   const now = scriptsOf(nowText)

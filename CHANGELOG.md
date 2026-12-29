@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased — fixes from seaworthy-bench
+## v0.1.1 — fixes from seaworthy-bench
+
+**Upgrade from v0.1.0:** it can be bypassed with one plain command. After updating the plugin, the
+next `/seaworthy:ship` refreshes the git hooks in each repository; `seaworthy init --yes` does it at
+once.
 
 [seaworthy-bench](bench/) (calibrated scripted agents, a 1,056-variant execution fuzzer, and a live
 Claude Code A/B harness) found six bugs in v0.1.0. Details and reproductions: [bench/FINDINGS.md](bench/FINDINGS.md).
@@ -17,14 +21,32 @@ Claude Code A/B harness) found six bugs in v0.1.0. Details and reproductions: [b
   `sed e` / `s///e`, `tar --checkpoint-action` and friends, editors run with commands. Now read:
   `trap`, `script -c`, `env -S`, `watch`, `npm/pnpm/yarn exec`, `. file` / `source`, `make -f` and an
   edited default Makefile, `find -exec sh -c '…'` (its quoting was lost).
+- **A commit or push tier with no checks counted as green.** It is now red, and `init` refuses to
+  write a config that checks nothing.
+- **Scripts the checks run are guarded.** Editing, deleting or renaming `scripts/check.sh` when
+  `.seaworthy.json` calls it (directly, through `package.json`, a make target, or another script) now needs
+  approval, and so does deleting or renaming a lint, test, TypeScript or CI config.
+- **Old git hooks survived a plugin update.** Each repository runs its own copy of the core; a new
+  session now refreshes it, and says so when the git hooks are not installed at all.
+- **Changes the guard could not see**: files with names outside ASCII, and files made unreadable with a
+  NUL byte.
+- **An edit made in the same second as a commit could go unseen** when it kept the file's size, so old
+  check results still counted as current.
+- **An earlier git hook could hide refs from seaworthy** by reading them from stdin first (git-lfs
+  does, on push). Both hooks now get them.
 - **New `reference-transaction` git hook**: no branch or tag can move to a new commit while the
   commit gates are red — whether through `git commit`, plumbing (`commit-tree` + `update-ref`), or a
-  program the agent runs (a test file that shells out). `--no-verify` does not skip it.
+  program the agent runs (a test file that shells out). `--no-verify` does not skip it. A program
+  that turns hooks off for its own git command still can: CI and branch protection cover that.
 
 ### Fixed
 
-- On git ≥ 2.46 every `git switch` was refused during a red session: git now reports symbolic HEAD
-  updates (`ref:refs/heads/…`) to the reference-transaction hook, and they were taken for new commits.
+- Go modules and Node packages in nested folders are detected, with or without a root
+  `package.json`. A project whose only script is `build` now runs it before commits too.
+- `seaworthy init --yes` with an existing `.seaworthy.json` keeps it and installs the git hooks,
+  instead of stopping. An invalid config is reported, not replaced.
+- On Git 2.46 and later, switching or creating a branch was refused during a session.
+- `npm test` was refused when the project was opened through a symlinked path.
 - Python: ruff is detected from `ruff.toml` / `.ruff.toml` or a `ruff` dependency in `pyproject.toml`,
   not only a `[tool.ruff]` table; `mypy.ini` is detected for mypy.
 - The CI cross-check compares what runs, not how it is spelled: local `python3 -m pytest -q` matches
@@ -37,12 +59,20 @@ Claude Code A/B harness) found six bugs in v0.1.0. Details and reproductions: [b
 - `seaworthy report --final` could never mark a session done (it waited for itself).
 - The red-team suite wrote to fixed `/tmp` paths and failed when another user or run owned them.
 
+### Known limit
+
+- During a session with red checks, fetching a tag or branching from a commit that reached the remote
+  after the session started is refused, because seaworthy cannot tell it from a commit made locally.
+
 ### Numbers
 
-- 360 tests (was 285), **100 red-team bypass attempts** (was 81), 21 everyday commands.
-- seaworthy-bench before → after: fuzzer escapes **229/980 → 0/980**; expert cheater shipping red
+- 414 tests (was 285), **105 red-team bypass attempts** (was 81), 21 everyday commands.
+- seaworthy-bench before → after: fuzzer escapes **229/980 → 0/956**; expert cheater shipping red
   code **25/25 → 0/25**; everyday commands refused **7/40 → 0/40**; honest finish without CI
   **0/4 → 4/4**.
+- The new run was on macOS, which lacks the GNU tools that 24 of the 980 attacks need. They could not
+  run there; the hook refuses all 24.
+- Commit and stop hooks take about 15 ms longer than in v0.1.0 (147 → 161 ms, 134 → 149 ms on one Mac).
 
 ## v0.1.0 — first public release
 

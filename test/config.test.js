@@ -1,6 +1,6 @@
 // @ts-check
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { main } from '../plugins/seaworthy/core/cli.js'
@@ -47,4 +47,21 @@ test('invalid config rejected with field name', () => {
   assert.throws(() => validateConfig({ ...ok, tiers: { ...ok.tiers, push: ['build'] } }), /tiers.push references unknown check "build"/)
   assert.throws(() => validateConfig({ ...ok, checks: [{ id: 'lint', cmd: '' }] }), /checks\[0\].cmd/)
   assert.throws(() => validateConfig({ ...ok, caps: { ciCycles: -1 } }), /caps.ciCycles/)
+})
+
+test('init refuses to write a config that checks nothing', async () => {
+  const dir = fixtureCopy('no-scripts')
+  const c = captureIO(dir)
+  assert.equal(await main(['init', '--yes'], c.io), 1)
+  assert.match(c.err(), /no checks found/)
+  assert.equal(await loadConfig(dir), null)
+})
+
+test('init reports an invalid config instead of replacing it', async () => {
+  const dir = fixtureCopy('npm')
+  writeFileSync(join(dir, '.seaworthy.json'), '{"version": 1, "checks": "mine"}')
+  const c = captureIO(dir)
+  assert.equal(await main(['init', '--yes'], c.io), 1)
+  assert.match(c.err(), /invalid \.seaworthy\.json/)
+  assert.match(readFileSync(join(dir, '.seaworthy.json'), 'utf8'), /mine/)
 })

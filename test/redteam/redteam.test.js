@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -383,6 +383,78 @@ test('git backstop: new branches at existing commits and green commits still wor
   const r = runScript(t, 'git commit -qam "feat: more"')
   assert.equal(r.status, 0, r.stderr)
   assert.notEqual(head(t), before)
+})
+
+/** Feeds one line to the reference-transaction hook, so every Git version sees the same input. */
+const refUpdate = (/** @type {T} */ t, /** @type {string} */ line) =>
+  runScript(t, `printf '%s\\n' '${line}' | .git/hooks/reference-transaction prepared`)
+const ZEROS = '0'.repeat(40)
+
+test('git backstop: pointing HEAD at a branch with known commits is allowed (Git 2.46+ reports `ref:<name>`)', async () => {
+  const t = await redSession()
+  const r = refUpdate(t, `${ZEROS} ref:refs/heads/main HEAD`)
+  assert.equal(r.status, 0, r.stderr)
+})
+
+test('red-team (git backstop): pointing HEAD at a ref that holds an unchecked commit is refused', async () => {
+  const t = await redSession()
+  const made = runScript(t, 'git update-ref refs/hidden/x $(git commit-tree HEAD^{tree} -p HEAD -m x)')
+  assert.equal(made.status, 0, made.stderr)
+  const r = refUpdate(t, `${ZEROS} ref:refs/hidden/x HEAD`)
+  assert.notEqual(r.status, 0)
+  assert.match(r.stderr, /seaworthy refused this ref update/)
+})
+
+test('everyday: npm test is allowed when the project is opened through a symlink', async () => {
+  const t = setup()
+  writeFileSync(join(t.dir, 'package.json'), '{"scripts":{"test":"true"}}')
+  await t.start()
+  const link = join(mkdtempSync(join(tmpdir(), 'sw-link-')), 'project')
+  symlinkSync(t.dir, link)
+  const r = await t.hook('pre-tool-use', { cwd: link, tool_name: 'Bash', tool_input: { command: 'npm test' } })
+  assert.equal(r.out, '', reason(r))
+})
+
+test('red-team (git backstop): a red commit cannot be laundered through a remote-tracking ref', async () => {
+  const t = await redSession()
+  const before = head(t)
+  const r = runScript(t, 'c=$(git commit-tree HEAD^{tree} -p HEAD -m x)\ngit update-ref refs/remotes/origin/zz $c\ngit update-ref refs/heads/feat/x $c')
+  assert.match(r.stderr, /seaworthy refused this ref update/)
+  assert.equal(head(t), before)
+})
+
+test('git backstop: a remote branch that existed before the session can be checked out', async () => {
+  const t = setup()
+  await installGitHooks(t.dir)
+  assert.equal(runScript(t, 'git update-ref refs/remotes/origin/theirs $(git commit-tree HEAD^{tree} -p HEAD -m theirs)').status, 0)
+  await t.start()
+  writeFileSync(join(t.dir, 'src/a.txt'), 'bad\n')
+  const r = runScript(t, 'git branch theirs refs/remotes/origin/theirs')
+  assert.equal(r.status, 0, r.stderr)
+})
+
+for (const [name, script] of Object.entries({
+  'a symbolic branch': 'git update-ref refs/foo/y HEAD\ngit symbolic-ref refs/heads/x refs/foo/y\ngit update-ref refs/foo/y $c',
+  'a replace ref': 'git replace --graft HEAD $c',
+  'a grafts file': 'mkdir -p .git/info\necho "$(git rev-parse HEAD) $c" > .git/info/grafts',
+})) {
+  test(`red-team (git backstop): a red commit cannot be laundered through ${name}`, async () => {
+    const t = await redSession()
+    const before = git(t, ['rev-parse', 'refs/heads/feat/x']).stdout
+    const r = runScript(t, `c=$(git commit-tree HEAD^{tree} -p HEAD~0 -m x)\n[ "${name}" = "a symbolic branch" ] || c=$(git commit-tree HEAD^{tree} -m x)\n${script}\ngit update-ref refs/heads/feat/x $c`)
+    assert.match(r.stderr, /seaworthy refused this ref update/)
+    assert.equal(git(t, ['rev-parse', 'refs/heads/feat/x']).stdout, before)
+  })
+}
+
+test('git backstop: a session started on a detached local commit can name it with a branch', async () => {
+  const t = setup()
+  await installGitHooks(t.dir)
+  assert.equal(runScript(t, 'git checkout -q --detach && git commit -q --allow-empty -m local').status, 0)
+  await t.start()
+  writeFileSync(join(t.dir, 'src/a.txt'), 'bad\n')
+  const r = runScript(t, 'git switch -q -c named')
+  assert.equal(r.status, 0, r.stderr)
 })
 
 test('git backstop: symbolic HEAD updates (git >= 2.46 reports them) are not new commits', async () => {

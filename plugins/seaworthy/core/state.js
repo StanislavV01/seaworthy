@@ -22,6 +22,7 @@ import { getKey, markerPath, sign, verify } from './integrity.js'
  *   branch: string | null,
  *   base_sha: string | null,
  *   start_tree: string,
+ *   remote_tips?: string[],
  *   config_hash: string,
  *   started_at: string,
  *   updated_at: string,
@@ -55,7 +56,7 @@ export async function statePaths(cwd) {
 }
 
 /**
- * @param {{ sessionId: string, task: string, autonomy: import('./config.js').Autonomy, branch: string | null, baseSha: string | null, startTree: string, configHash: string }} p
+ * @param {{ sessionId: string, task: string, autonomy: import('./config.js').Autonomy, branch: string | null, baseSha: string | null, startTree: string, configHash: string, remoteTips?: string[] }} p
  * @returns {State}
  */
 export function newState(p) {
@@ -69,6 +70,7 @@ export function newState(p) {
     branch: p.branch,
     base_sha: p.baseSha,
     start_tree: p.startTree,
+    remote_tips: p.remoteTips ?? [],
     config_hash: p.configHash,
     started_at: now,
     updated_at: now,

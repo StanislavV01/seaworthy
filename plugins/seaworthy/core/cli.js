@@ -66,7 +66,8 @@ export function processIO() {
 const isEntry = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
 if (isEntry) {
   main(process.argv.slice(2), processIO()).then(
-    (code) => process.exit(code),
+    // Exit only once a slow pipe has taken all the output; process.exit() alone cuts it off.
+    (code) => process.stdout.write('', () => process.stderr.write('', () => process.exit(code))),
     (err) => {
       process.stderr.write(`seaworthy: ${err instanceof Error ? err.stack || err.message : String(err)}\n`)
       process.exit(1)

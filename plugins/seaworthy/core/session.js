@@ -1,6 +1,7 @@
 // @ts-check
 import { configHash } from './config.js'
-import { currentBranch, headSha, treeFingerprint } from './git.js'
+import { refreshGitHooks } from './git-hooks.js'
+import { currentBranch, headSha, refTips, treeFingerprint } from './git.js'
 import { logEvent, newState, saveState } from './state.js'
 
 /**
@@ -39,6 +40,8 @@ export async function startOrResume(p) {
     await saveState(p.root, p.env, prev)
     return `seaworthy: resumed the session for "${prev.task || '(finish existing work)'}" at phase ${prev.phase}. Continue the loop from there.`
   }
+  // Before the snapshot: with husky or lefthook the hooks live inside the working tree.
+  const hooked = await refreshGitHooks(p.root)
   const state = newState({
     sessionId: p.sessionId,
     task,
@@ -47,8 +50,9 @@ export async function startOrResume(p) {
     baseSha: await headSha(p.root),
     startTree: await treeFingerprint(p.root),
     configHash: configHash(p.cfg),
+    remoteTips: await refTips(p.root, ['refs/remotes']),
   })
   logEvent(state, 'start', `autonomy ${autonomy}`)
   await saveState(p.root, p.env, state)
-  return `seaworthy: session started (autonomy: ${autonomy}). Task: ${task || 'finish the developer’s existing uncommitted work'}. Gates are active: commits need green \`seaworthy check --tier commit\`, an approved seaworthy:reviewer verdict for the same code, and no open guard events; pushes need \`--tier push\`.`
+  return `seaworthy: session started (autonomy: ${autonomy}). Task: ${task || 'finish the developer’s existing uncommitted work'}. Gates are active: commits need green \`seaworthy check --tier commit\`, an approved seaworthy:reviewer verdict for the same code, and no open guard events; pushes need \`--tier push\`.${hooked ? '' : ' The git hooks are not installed here, so only Claude Code’s own hooks enforce this: tell the developer to run `seaworthy init --yes`.'}`
 }

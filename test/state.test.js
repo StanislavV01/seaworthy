@@ -80,3 +80,20 @@ test('state path is per worktree', async () => {
   await saveState(dir, e, fresh())
   assert.equal(await loadState(wt, e), null)
 })
+
+test('state --json is complete when piped, however many remote branches there are', async () => {
+  const { setup } = await import('./hooks/harness.js')
+  const { execFileSync } = await import('node:child_process')
+  const { loadState, saveState } = await import('../plugins/seaworthy/core/state.js')
+  const t = setup()
+  await t.start()
+  const s = await loadState(t.dir, t.env)
+  assert.ok(s)
+  s.remote_tips = Array.from({ length: 6000 }, (_, i) => String(i).padStart(40, '0'))
+  s.events = Array.from({ length: 2000 }, () => ({ at: '2026-01-01T00:00:00Z', type: 'x', detail: 'y'.repeat(80) }))
+  await saveState(t.dir, t.env, s)
+  const cli = new URL('../plugins/seaworthy/core/cli.js', import.meta.url).pathname
+  const out = execFileSync('sh', ['-c', `node "${cli}" state --json | (sleep 0.3; cat)`], { cwd: t.dir, env: { ...process.env, ...t.env }, encoding: 'utf8', maxBuffer: 1e8 })
+  assert.equal(JSON.parse(out).base_sha, s.base_sha)
+  assert.doesNotMatch(out, /remote_tips/)
+})

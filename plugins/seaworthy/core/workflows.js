@@ -191,15 +191,16 @@ function stepRunsCheck(step, check) {
 
 /**
  * Warnings about drift between local checks and CI steps.
- * @param {{ checks: { id: string, script: string, cmd?: string }[] }} config
+ * @param {{ checks: { id: string, script: string, cmd?: string }[], skipped?: string[] }} config
  * @param {Workflow[]} workflows
  * @returns {string[]}
  */
 export function crossCheck(config, workflows) {
-  if (workflows.length === 0) return ['no GitHub Actions workflows found: CI will not be watched']
+  const skipped = (config.skipped ?? []).map((f) => `${f} is not valid, so that package is not checked`)
+  if (workflows.length === 0) return [...skipped, 'no GitHub Actions workflows found: CI will not be watched']
   const steps = workflows.flatMap((w) => w.runSteps)
   /** @type {string[]} */
-  const warnings = []
+  const warnings = [...skipped]
   for (const step of steps) {
     if (SETUP.test(step) || !CHECKISH.test(step)) continue
     if (!config.checks.some((c) => stepRunsCheck(step, c))) warnings.push(`CI runs \`${step}\` but no local check matches it`)

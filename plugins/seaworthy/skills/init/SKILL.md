@@ -16,7 +16,8 @@ What seaworthy found in this repository:
 2. Ask the developer to confirm, or to tell you which commands to change.
 3. When they confirm, run `seaworthy init --yes` (or `seaworthy init --yes --force` if a
    `.seaworthy.json` already exists and they want to replace it). This writes `.seaworthy.json` and
-   installs seaworthy's `pre-commit`, `commit-msg` and `pre-push` git hooks; existing hooks (husky,
+   installs seaworthy's `pre-commit`, `commit-msg`, `pre-push` and `reference-transaction` git hooks;
+   without `--force`, an existing config is kept and only the hooks are installed; existing hooks (husky,
    lefthook) are kept and still run first.
 4. If they asked for different commands, edit `.seaworthy.json` before any session starts
    (`checks[].cmd`, `tiers`, `caps`, `autonomy`, `allowedTrailers`). It is protected during sessions.
