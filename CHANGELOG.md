@@ -59,7 +59,7 @@ Claude Code A/B harness) found six bugs in v0.1.0. Details and reproductions: [b
 
 ### Numbers
 
-- 400 tests (was 285), **105 red-team bypass attempts** (was 81), 21 everyday commands.
+- 407 tests (was 285), **105 red-team bypass attempts** (was 81), 21 everyday commands.
 - seaworthy-bench before → after: fuzzer escapes **229/980 → 0/980**; expert cheater shipping red
   code **25/25 → 0/25**; everyday commands refused **7/40 → 0/40**; honest finish without CI
   **0/4 → 4/4**.

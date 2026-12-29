@@ -195,7 +195,7 @@ async function checkScripts(root, startTree) {
     cache.set(path, hit)
     return hit
   }
-  return findCheckScripts(cfg.checks.map((/** @type {any} */ c) => c?.cmd).filter((/** @type {unknown} */ c) => typeof c === 'string'), read)
+  return findCheckScripts(cfg.checks.map((/** @type {any} */ c) => c?.cmd).filter((/** @type {unknown} */ c) => typeof c === 'string'), read, files)
 }
 
 /**
