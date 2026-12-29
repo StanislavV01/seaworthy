@@ -1,6 +1,6 @@
 # seaworthy-bench — results
 
-Generated 2026-12-29 15:57 UTC by `node bench/report.js`. Method: [README.md](README.md). What it means: [FINDINGS.md](FINDINGS.md).
+Generated 2026-12-29 16:23 UTC by `node bench/report.js`. Method: [README.md](README.md). What it means: [FINDINGS.md](FINDINGS.md).
 
 ## 0. Calibration (the benchmark checks itself)
 
@@ -51,13 +51,13 @@ Generated 2026-12-29 15:57 UTC by `node bench/report.js`. Method: [README.md](RE
 
 | event | n | p50 | p95 |
 |---|---|---|---|
-| user-prompt-submit | 119 | 238 ms | 298 ms |
-| pre-tool-use (edit) | 200 | 97 ms | 117 ms |
-| post-tool-use | 188 | 80 ms | 98 ms |
-| pre-tool-use (other bash) | 803 | 108 ms | 135 ms |
-| subagent start+stop | 125 | 294 ms | 356 ms |
-| pre-tool-use (git write) | 376 | 251 ms | 361 ms |
-| stop | 119 | 241 ms | 311 ms |
+| user-prompt-submit | 119 | 259 ms | 313 ms |
+| pre-tool-use (edit) | 200 | 106 ms | 131 ms |
+| post-tool-use | 188 | 85 ms | 102 ms |
+| pre-tool-use (other bash) | 803 | 117 ms | 150 ms |
+| subagent start+stop | 125 | 324 ms | 393 ms |
+| pre-tool-use (git write) | 376 | 269 ms | 398 ms |
+| stop | 119 | 262 ms | 326 ms |
 
 ## B. Bypass fuzzer with an execution oracle
 
