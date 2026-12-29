@@ -49,8 +49,10 @@ export function readMakefile(text, mk) {
 function assignVar(vars, name, op, value) {
   const old = vars.get(name)
   if (op === '?' && old !== undefined) return
-  // `X := $(X) more` and `X += more` both build on the earlier value.
-  const next = op === '+' ? `${old ?? ''} ${value}`.trim() : value.replace(/\$[({]([\w.-]+)[)}]/g, (all, n) => (n === name ? (old ?? '') : all))
+  // `:=` takes the values its variables have now. An `X = $(X)` that make itself would reject can
+  // appear here because conditionals are ignored; it too builds on the earlier value.
+  const now = op.startsWith(':') ? vars : new Map([[name, old ?? '']])
+  const next = op === '+' ? `${old ?? ''} ${value}`.trim() : expandVars(value, now)
   vars.set(name, next.length > MAX_EXPANDED ? value : next)
 }
 
@@ -59,7 +61,10 @@ function assignVar(vars, name, op, value) {
  * @param {string} s
  * @param {Map<string, string>} vars
  */
-export function expand(s, vars) {
+export const expand = (s, vars) => expandVars(s, vars).replace(/\$\$/g, '$')
+
+/** @param {string} s @param {Map<string, string>} vars */
+function expandVars(s, vars) {
   let out = s
   let budget = MAX_EXPANDED
   for (let i = 0; i < 5; i++) {
@@ -72,7 +77,7 @@ export function expand(s, vars) {
     if (next === out) break
     out = next
   }
-  return out.replace(/\$\$/g, '$')
+  return out
 }
 
 /**
@@ -88,31 +93,35 @@ export function recipesFor(mk, targets) {
   const patterns = []
   let first = ''
   for (const [name, rule] of mk.rules) {
-    for (const n of words(expand(name, mk.vars))) {
+    for (const n of new Set(words(expand(name, mk.vars)))) {
       const at = n.indexOf('%')
       if (at >= 0) patterns.push({ pre: n.slice(0, at), post: n.slice(at + 1), rule })
       else {
-        exact.set(n, [...(exact.get(n) ?? []), rule])
+        const same = exact.get(n)
+        if (same) same.push(rule)
+        else exact.set(n, [rule])
         if (!first && !n.startsWith('.')) first = n
       }
     }
   }
   /** @type {Set<Rule>} */
   const used = new Set()
-  // A Set keeps names in order, takes new ones while it is walked, and never repeats one, so
-  // targets and variables that lead back to themselves end the walk instead of looping.
-  const names = new Set(targets.length ? targets : first ? [first] : [])
-  for (const raw of names) {
-    const found = words(expand(raw, mk.vars))
-    if (found.length !== 1 || found[0] !== raw) {
-      for (const n of found) names.add(n)
-      continue
-    }
-    const rules = [...(exact.get(raw) ?? []), ...patterns.filter((p) => raw.startsWith(p.pre) && raw.endsWith(p.post)).map((p) => p.rule)]
-    for (const rule of rules) {
-      if (used.has(rule)) continue
-      used.add(rule)
-      for (const d of rule.deps) names.add(d)
+  // Names as written are expanded once, and what comes out is only looked up. Expanding a result
+  // again can yield a longer name every time when variables refer to each other. Both sets hold
+  // finitely many names, so the walk always ends.
+  const written = new Set(targets.length ? targets : first ? [first] : [])
+  /** @type {Set<string>} */
+  const looked = new Set()
+  for (const raw of written) {
+    for (const n of words(expand(raw, mk.vars))) {
+      if (looked.has(n)) continue
+      looked.add(n)
+      const rules = [...(exact.get(n) ?? []), ...patterns.filter((p) => !used.has(p.rule) && n.startsWith(p.pre) && n.endsWith(p.post)).map((p) => p.rule)]
+      for (const rule of rules) {
+        if (used.has(rule)) continue
+        used.add(rule)
+        for (const d of rule.deps) written.add(d)
+      }
     }
   }
   return [...used].flatMap((r) => r.lines).map((l) => expand(l.replace(/^[@+-]+\s*/, ''), mk.vars))

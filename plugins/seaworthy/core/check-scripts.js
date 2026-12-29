@@ -5,6 +5,8 @@ import { emptyMakefile, expand, readMakefile, recipesFor } from './makefile.js'
 
 const MAX_DEPTH = 6
 const MAX_NESTED = 20
+/** Shell text followed in one scan. Real checks stay far below it; makefiles that call themselves with ever longer arguments do not. */
+const MAX_TEXT = 1_000_000
 const DEFAULT_MAKEFILES = ['GNUmakefile', 'makefile', 'Makefile']
 
 /** @param {string} dir @param {string} p */
@@ -128,6 +130,7 @@ export async function findCheckScripts(commands, read, all) {
   /** @type {Set<string>} */
   const found = new Set()
   const visited = new Set()
+  let followed = 0
 
   /** @param {string} path @returns {Promise<string | null>} its text the first time it is found */
   const add = async (path) => {
@@ -142,8 +145,8 @@ export async function findCheckScripts(commands, read, all) {
     let dir = from
     /** @type {string[]} */
     const files = []
-    /** @type {string[]} */
-    const targets = []
+    /** @type {Set<string>} */
+    const targets = new Set()
     const words = withoutRedirects(args.replace(/\$\([^()]*\)|`[^`]*`/g, '1')).split(/\s+/).filter(Boolean).map(unquote)
     for (let i = 0; i < words.length; i++) {
       const opt = words[i].match(/^(-C|--directory|-f|--file|--makefile)=?(.*)$/)
@@ -153,8 +156,11 @@ export async function findCheckScripts(commands, read, all) {
         else files.push(value)
       } else if (/^(-[IoW]|--(include-dir|old-file|assume-old|what-if|assume-new|new-file))$/.test(words[i])) i++
       // A bare number belongs to an option before it, as in `-j 4`.
-      else if (!/^-|=|^[\d.]+$/.test(words[i])) targets.push(words[i])
+      else if (!/^-|=|^[\d.]+$/.test(words[i])) targets.add(words[i])
     }
+    const key = JSON.stringify([dir, files, [...targets].sort()])
+    if (visited.has(key)) return
+    visited.add(key)
     const mk = emptyMakefile()
     const queue = files.length ? files : [...DEFAULT_MAKEFILES]
     const seen = new Set()
@@ -174,7 +180,7 @@ export async function findCheckScripts(commands, read, all) {
         }
       }
     }
-    for (const line of recipesFor(mk, targets)) await visit(line, dir, depth + 1)
+    for (const line of recipesFor(mk, [...targets])) await visit(line, dir, depth + 1)
   }
 
   /** @param {string} text @param {string} start @param {number} depth */
@@ -182,6 +188,8 @@ export async function findCheckScripts(commands, read, all) {
     const key = `${start}\0${text}`
     if (depth > MAX_DEPTH || visited.has(key)) return
     visited.add(key)
+    followed += text.length
+    if (followed > MAX_TEXT) return
     for (const { cmd, dir } of segments(text, start)) {
       const inner = cmd.match(/\b(?:ba|z|da|k)?sh\s+-\w*c\s+(['"])([\s\S]*)\1/)
       if (inner) await visit(inner[2], dir, depth + 1)

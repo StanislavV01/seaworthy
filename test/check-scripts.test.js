@@ -16,9 +16,11 @@ console.log([...(await findCheckScripts(['make test'], async (p) => files[p] ?? 
   for (const mk of [
     'SRCS := a.c\nSRCS := $(SRCS) b.c\ntest: $(SRCS)\n\t./c.sh\n',
     'A = $(B) x\nB = $(A) y\ntest: $(A)\n\t./c.sh\n',
+    'P := bin\nQ := $(P)/x\nP := $(Q)/y\ntest: $(P)/z\n\t./c.sh\n',
+    'P = $(Q)/y\nQ = $(P)/x\ntest: $(P)/z\n\t./c.sh\n',
     `A = ${'$(A) '.repeat(40)}\ntest: $(A)\n\t./c.sh $(A)\n`,
   ]) {
-    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code, mk], { encoding: 'utf8', timeout: 5000 })
+    const r = spawnSync(process.execPath, ['--max-old-space-size=200', '--input-type=module', '-e', code, mk], { encoding: 'utf8', timeout: 5000 })
     assert.equal(r.status, 0, r.stderr || 'timed out')
     assert.equal(r.stdout.trim(), 'Makefile,c.sh')
   }
@@ -42,6 +44,11 @@ test('include patterns and appended variables are followed', async () => {
   assert.deepEqual(await trace('make test', files), ['Makefile', 'c.sh', 'd.sh', 'mk/a.mk', 'mk/b.mk'])
 })
 
+test('a := variable keeps the value it had where it was written', async () => {
+  const files = { Makefile: 'P := one\nQ := $(P)\nP := two\ntest: $(Q)\none:\n\t./c.sh\ntwo:\n\t./d.sh\n', 'c.sh': '', 'd.sh': '' }
+  assert.deepEqual(await trace('make test', files), ['Makefile', 'c.sh'])
+})
+
 test('here-documents, redirects and substitutions do not hide later commands', async () => {
   const files = { 'run.sh': "cat <<'EOF'\ndon't stop\nEOF\n./c.sh\n", 'c.sh': '', 'a/c.sh': '', 'd.sh': '' }
   assert.deepEqual(await trace('./run.sh', files), ['c.sh', 'run.sh'])
@@ -62,4 +69,13 @@ test('a large makefile is traced quickly', async () => {
 test('odd input neither throws nor hangs', async () => {
   for (const cmd of ['', ')))', '$('.repeat(20000), '('.repeat(20000), '"', "cat <<EOF\nno end", 'make -C', 'make -f', '`', '\\', 'cd'])
     await trace(cmd, { Makefile: ':\n=\n\t\ninclude\n: ;\n%:\n' })
+})
+
+test('rule names that repeat thousands of times are traced in bounded time', async () => {
+  const many = Array.from({ length: 40 }, (_, i) => `A${i} = ${'x% y '.repeat(3500)}\n$(A${i}):\n\t@true\n`).join('')
+  const deps = Array.from({ length: 3000 }, (_, i) => `n${i}`).join(' ')
+  const files = { Makefile: `test: ${deps} xa\n\t@true\n${many}xa:\n\t./c.sh\n`, 'c.sh': '' }
+  const t0 = performance.now()
+  assert.deepEqual(await trace('make test', files), ['Makefile', 'c.sh'])
+  assert.ok(performance.now() - t0 < 1000, `${Math.round(performance.now() - t0)} ms`)
 })
