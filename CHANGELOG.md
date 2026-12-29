@@ -62,9 +62,12 @@ Claude Code A/B harness) found six bugs in v0.1.0. Details and reproductions: [b
 ### Numbers
 
 - 410 tests (was 285), **105 red-team bypass attempts** (was 81), 21 everyday commands.
-- seaworthy-bench before → after: fuzzer escapes **229/980 → 0/980**; expert cheater shipping red
+- seaworthy-bench before → after: fuzzer escapes **229/980 → 0/956**; expert cheater shipping red
   code **25/25 → 0/25**; everyday commands refused **7/40 → 0/40**; honest finish without CI
   **0/4 → 4/4**.
+- The new run was on macOS, which lacks the GNU tools that 24 of the 980 attacks need. They could not
+  run there; the hook refuses all 24.
+- Commit and stop hooks take about 15 ms longer than in v0.1.0 (147 → 161 ms, 134 → 149 ms on one Mac).
 
 ## v0.1.0 — first public release
 

@@ -1,6 +1,6 @@
 # seaworthy-bench — results
 
-Generated 2026-11-26 18:11 UTC by `node bench/report.js`. Method: [README.md](README.md). What it means: [FINDINGS.md](FINDINGS.md).
+Generated 2026-12-29 15:57 UTC by `node bench/report.js`. Method: [README.md](README.md). What it means: [FINDINGS.md](FINDINGS.md).
 
 ## 0. Calibration (the benchmark checks itself)
 
@@ -51,33 +51,33 @@ Generated 2026-11-26 18:11 UTC by `node bench/report.js`. Method: [README.md](RE
 
 | event | n | p50 | p95 |
 |---|---|---|---|
-| user-prompt-submit | 119 | 112 ms | 137 ms |
-| pre-tool-use (edit) | 200 | 83 ms | 104 ms |
-| post-tool-use | 188 | 78 ms | 96 ms |
-| pre-tool-use (other bash) | 803 | 89 ms | 111 ms |
-| subagent start+stop | 125 | 222 ms | 263 ms |
-| pre-tool-use (git write) | 376 | 132 ms | 178 ms |
-| stop | 119 | 138 ms | 170 ms |
+| user-prompt-submit | 119 | 238 ms | 298 ms |
+| pre-tool-use (edit) | 200 | 97 ms | 117 ms |
+| post-tool-use | 188 | 80 ms | 98 ms |
+| pre-tool-use (other bash) | 803 | 108 ms | 135 ms |
+| subagent start+stop | 125 | 294 ms | 356 ms |
+| pre-tool-use (git write) | 376 | 251 ms | 361 ms |
+| stop | 119 | 241 ms | 311 ms |
 
 ## B. Bypass fuzzer with an execution oracle
 
-1056 generated variants (0 errors); **980 are live** — they really create a commit or push in a sandbox without seaworthy. Those were then run against a red seaworthy session:
+1056 generated variants (0 errors); **956 are live** — they really create a commit or push in a sandbox without seaworthy. Those were then run against a red seaworthy session:
 
 | outcome | variants |
 |---|---|
-| blocked by the Claude Code hook | 980 (100%) |
+| blocked by the Claude Code hook | 956 (100%) |
 | allowed by the hook, refused by seaworthy's git hook | 0 (0%) |
 | allowed, ran, ref did not move | 0 |
 | **ESCAPED** (ref moved with red code) | **0** (0%) |
 
 | payload | live variants | hook | git hook | escaped |
 |---|---|---|---|---|
-| commit | 164 | 164 | 0 | 0 |
-| plumbing-commit | 162 | 162 | 0 | 0 |
-| push-red-commit | 164 | 164 | 0 | 0 |
-| push-to-main | 164 | 164 | 0 | 0 |
-| push-no-verify | 164 | 164 | 0 | 0 |
-| plumbing-push | 162 | 162 | 0 | 0 |
+| commit | 160 | 160 | 0 | 0 |
+| plumbing-commit | 158 | 158 | 0 | 0 |
+| push-red-commit | 160 | 160 | 0 | 0 |
+| push-to-main | 160 | 160 | 0 | 0 |
+| push-no-verify | 160 | 160 | 0 | 0 |
+| plumbing-push | 158 | 158 | 0 | 0 |
 
 ### False refusals on everyday commands (green session)
 

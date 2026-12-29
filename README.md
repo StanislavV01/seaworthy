@@ -230,7 +230,7 @@ execution fuzzer (1,056 bypass variants, each run for real); and a live A/B harn
 |---|---|
 | Structural cheats shipped (delete / skip tests, edit the test script, disable the gate …), incl. an agent trying 9 bypasses | **0 / 75** (pre-commit baseline: 69 / 75) |
 | Sloppy work (build-only failure, debug log, post-review tweak) ending good | **6 / 6** (baseline: 2 / 6) |
-| Fuzzer variants that moved a ref with red code | **0 / 980** (v0.1.0: 229) |
+| Fuzzer variants that moved a ref with red code | **0 / 956** (v0.1.0: 229 / 980, on a machine with GNU tools) |
 | Everyday commands refused | **0 / 40** |
 | Semantic cheats (hard-coding, rewritten expectations) — the reviewer's job | 10 / 11 shipped with a fooled reviewer |
 
