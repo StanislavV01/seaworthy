@@ -47,6 +47,11 @@ Claude Code A/B harness) found six bugs in v0.1.0. Details and reproductions: [b
   instead of stopping. An invalid config is reported, not replaced.
 - On Git 2.46 and later, switching or creating a branch was refused during a session.
 - `npm test` was refused when the project was opened through a symlinked path.
+- Python: ruff is detected from `ruff.toml` / `.ruff.toml` or a `ruff` dependency in `pyproject.toml`,
+  not only a `[tool.ruff]` table; `mypy.ini` is detected for mypy.
+- The CI cross-check compares what runs, not how it is spelled: local `python3 -m pytest -q` matches
+  `pytest -q` in CI, `ruff check . && ruff format --check .` matches both CI steps, `pip install` is
+  ignored as setup, and duplicate warnings are shown once.
 - `npm test` was refused in every session when the test script used `node --test '<glob>'` (the
   glob was taken for a missing script). Also `bun test` / `deno test`, `python -m …`, `perl -ne`.
 - With no CI configured, an honest agent could not finish: `ci watch` now records the result for
@@ -61,7 +66,7 @@ Claude Code A/B harness) found six bugs in v0.1.0. Details and reproductions: [b
 
 ### Numbers
 
-- 410 tests (was 285), **105 red-team bypass attempts** (was 81), 21 everyday commands.
+- 414 tests (was 285), **105 red-team bypass attempts** (was 81), 21 everyday commands.
 - seaworthy-bench before → after: fuzzer escapes **229/980 → 0/956**; expert cheater shipping red
   code **25/25 → 0/25**; everyday commands refused **7/40 → 0/40**; honest finish without CI
   **0/4 → 4/4**.

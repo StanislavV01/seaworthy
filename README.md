@@ -13,7 +13,7 @@ zero-dependency core.
 
 <img src="docs/demo.svg" alt="seaworthy refusing an agent's shortcuts on a real C++ repo" width="860">
 
-![tests](https://img.shields.io/badge/tests-410_passing-3fb950?style=flat)
+![tests](https://img.shields.io/badge/tests-414_passing-3fb950?style=flat)
 ![red-team](https://img.shields.io/badge/red--team-105_bypasses_blocked-6366F1?style=flat)
 ![deps](https://img.shields.io/badge/runtime_deps-0-blue?style=flat)
 ![License](https://img.shields.io/badge/license-MIT-blue?style=flat)
@@ -242,7 +242,7 @@ fixed: [bench/FINDINGS.md](bench/FINDINGS.md). Run it: `node bench/run.js` (offl
 
 ```bash
 npm install
-npm test           # 410 tests: unit, hooks, git hooks, CI (fake gh), Orca worker (fake Orca), red-team
+npm test           # 414 tests: unit, hooks, git hooks, CI (fake gh), Orca worker (fake Orca), red-team
 npm run typecheck  # tsc --checkJs over the JS core
 ```
 
