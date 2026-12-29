@@ -1,6 +1,6 @@
 // @ts-check
 import { spawn } from 'node:child_process'
-import { mkdtemp, rm, copyFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, rm, stat, utimes } from 'node:fs/promises'
 import { existsSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
@@ -126,7 +126,13 @@ export async function treeFingerprint(cwd) {
   const index = join(dir, 'index')
   try {
     const real = join(await gitDir(cwd), 'index')
-    if (existsSync(real)) await copyFile(real, index)
+    if (existsSync(real)) {
+      // Git re-reads files whose timestamp is not older than the index. A copy with a newer
+      // timestamp would lose that, and hide a same-size edit made right after a commit.
+      const written = Math.floor((await stat(real)).mtimeMs / 1000)
+      await copyFile(real, index)
+      await utimes(index, written, written)
+    }
     const env = { GIT_INDEX_FILE: index }
     const top = await topLevel(cwd)
     const add = await git(top, ['add', '-A', '--', '.'], env)

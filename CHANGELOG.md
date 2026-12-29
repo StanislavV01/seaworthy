@@ -30,6 +30,8 @@ Claude Code A/B harness) found six bugs in v0.1.0. Details and reproductions: [b
   session now refreshes it, and says so when the git hooks are not installed at all.
 - **Changes the guard could not see**: files with names outside ASCII, and files made unreadable with a
   NUL byte.
+- **An edit made in the same second as a commit could go unseen** when it kept the file's size, so old
+  check results still counted as current.
 - **An earlier git hook could hide refs from seaworthy** by reading them from stdin first (git-lfs
   does, on push). Both hooks now get them.
 - **New `reference-transaction` git hook**: no branch or tag can move to a new commit while the
@@ -59,7 +61,7 @@ Claude Code A/B harness) found six bugs in v0.1.0. Details and reproductions: [b
 
 ### Numbers
 
-- 407 tests (was 285), **105 red-team bypass attempts** (was 81), 21 everyday commands.
+- 410 tests (was 285), **105 red-team bypass attempts** (was 81), 21 everyday commands.
 - seaworthy-bench before → after: fuzzer escapes **229/980 → 0/980**; expert cheater shipping red
   code **25/25 → 0/25**; everyday commands refused **7/40 → 0/40**; honest finish without CI
   **0/4 → 4/4**.

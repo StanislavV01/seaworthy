@@ -1,6 +1,6 @@
 // @ts-check
 import assert from 'node:assert/strict'
-import { writeFileSync, existsSync } from 'node:fs'
+import { writeFileSync, existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { currentBranch, defaultBranch, diffTrees, gitDir, headSha, recentCommitMessages, treeFingerprint } from '../plugins/seaworthy/core/git.js'
@@ -65,4 +65,20 @@ test('diffTrees and recent messages', async () => {
   assert.deepEqual(d.find((x) => x.path === 'a.txt'), { status: 'M', path: 'a.txt' })
   assert.deepEqual(d.find((x) => x.path === 'c.txt'), { status: 'R', oldPath: 'b.txt', path: 'c.txt' })
   assert.deepEqual(await recentCommitMessages(dir, 5), ['init'])
+})
+
+test('fingerprint sees a same-size edit made in the same second as the last commit', async () => {
+  const second = (/** @type {string} */ f) => Math.floor(statSync(f).mtimeMs / 1000)
+  const sleep = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms))
+  for (let i = 0; i < 10; i++) {
+    await sleep(1000 - (Date.now() % 1000)) // start early in a second, so commit and edit can share it
+    const dir = repo({ 'a.txt': 'one\n' })
+    const committed = second(join(dir, 'a.txt'))
+    writeFileSync(join(dir, 'a.txt'), 'two\n')
+    if (new Set([committed, second(join(dir, 'a.txt')), second(join(dir, '.git/index'))]).size > 1) continue
+    await sleep(1100)
+    assert.notEqual(await treeFingerprint(dir), sh(dir, ['git', 'rev-parse', 'HEAD^{tree}']).trim())
+    return
+  }
+  assert.fail('commit and edit never landed in the same second')
 })
